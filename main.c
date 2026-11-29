@@ -57,10 +57,10 @@ int readLine(char text[], int size, int allowEmpty)
 
 // 예아니오 질문 함수
 // question: 화면에 표시할 질문
-// YES는 1, NO는 0, 입력 실패는 -1 반환
+// 긍정은 1, 부정은 0, 입력 실패는 -1 반환
 int askYesNo(const char question[])
 {
-    char answer[20]; // YES 또는 NO 입력 저장
+    char answer[20]; // 사용자 응답
 
     while (1) {
         printf("%s (YES or NO): ", question);
@@ -69,13 +69,19 @@ int askYesNo(const char question[])
             return -1;
         }
 
-        if (strcmp(answer, "YES") == 0 ||
-            strcmp(answer, "yes") == 0) {
+        if (strcmp(answer, "Yes") == 0 ||
+            strcmp(answer, "YES") == 0 ||
+            strcmp(answer, "yes") == 0 ||
+            strcmp(answer, "Y") == 0 ||
+            strcmp(answer, "y") == 0) {
             return 1;
         }
 
-        if (strcmp(answer, "NO") == 0 ||
-            strcmp(answer, "no") == 0) {
+        if (strcmp(answer, "No") == 0 ||
+            strcmp(answer, "NO") == 0 ||
+            strcmp(answer, "no") == 0 ||
+            strcmp(answer, "N") == 0 ||
+            strcmp(answer, "n") == 0) {
             return 0;
         }
 
@@ -157,18 +163,31 @@ int inputTask(struct Task *task)
             return 0;
         }
 
-        if (transDeadline(task->deadline, &task->due)) {
-            break;
+        //날짜 형식, 실제 날짜 잘못 입력 시 재입력
+        if (!transDeadline(task->deadline, &task->due)) {
+            printf("(ERROR) Invalid date or format.\n");
+            continue;
         }
 
-        printf(
-            "(ERROR) Invalid date or format. "
-            "Please try again (0000-00-00 00:00).\n"
-        );
+        time_t now = time(NULL); //입력 시점의 현재 시각
+
+        if (now == (time_t)-1) {
+            printf("(ERROR) Could not get the current time.\n");
+            return 0;
+        }
+
+        // 현재와 같거나 이미 지난 마감시 재입력
+        if (difftime(task->due, now) <= 0) {
+            printf("(ERROR) Please enter a future deadline. \n");
+            continue;
+        }
+
+        //유효한 미래 마감이면 Step 입력으로 이동
+        break;
     }
 
-    for (int i = 0; i < 3; i++) { // i: Step의 배열 위치
-        printf("Step %d (Enter to leave blank): ", i + 1);
+    for (int i = 0; i < 3; i++) { // i: 입력할 Step의 배열 위치
+        printf("Step %d: ", i + 1);
 
         // Step은 내용 없이 Enter만 입력해도 허용
         if (!readLine(task->steps[i], sizeof(task->steps[i]), 1)) {
@@ -239,6 +258,99 @@ void printTasks(const struct Task todo[], int count)
     }
 }
 
+// 항목 선택 함수
+// todo: 조회할 배열, count: 등록 개수
+// 선택한 배열 위치 반환, 취소입력 실패 또는 빈 목록은 -1 반환
+int selectTask(const struct Task todo[], int count)
+{
+    char number[20]; // 선택할 항목 번호
+
+    if(count == 0) {
+        printf("No tasks registered. \n");
+        return -1;
+    }
+
+    printTasks(todo, count);
+    
+    while (1) {
+        printf("Select task (1-%d, 0 to cancel): ", count);
+
+        if (!readLine(number, sizeof(number), 0)) {
+            return -1;
+        }
+
+        if (strcmp(number, "0") == 0) {
+            return -1;
+        }
+
+        //최대 5개이므로 한 자리 번호로 선택
+         if (number[1] == '\0' &&
+            number[0] >= '1' &&
+            number[0] <= '0' + count) {
+            return number[0] - '1';
+        }
+
+        printf("(ERROR) Invalid task number.\n");
+    }
+}
+
+// 항목 수정 함수
+// todo: 수정할 배열, count: 등록 개수
+// 수정 완료는 1, 취소 또는 입력 실패는 0 반환
+int editTask(struct Task todo[], int count)
+{
+    int index = selectTask(todo, count); // 수정할 배열 위치
+
+    if (index == -1) {
+        return 0;
+    }
+
+    struct Task edited = {0}; // 수정 내용을 임시 보관
+
+    printf("\n--- Edit Task ---\n");
+    printf("Enter the title, deadline and Steps again.\n");
+
+    if(!inputTask(&edited)) {
+        return 0;
+    }
+
+    // 입력을 모두 마친 뒤 기존 항목 교체
+    todo[index] = edited;
+
+    printf("Task updated.\n");
+    return 1;
+}
+
+// 항목 개별 삭제 함수
+// todo: 삭제할 배열, count: 등록 개수의 주소
+// 삭제 완료는 1, 취소 또는 입력 실패는 0 반환
+int deleteTask(struct Task todo[], int *count)
+{
+    int index = selectTask(todo, *count); // 삭제할 배열 위치
+
+    if (index == -1) {
+        return 0;
+    }
+
+    printf("Selected task: %s\n", todo[index].title);
+
+    int answer = askYesNo("Delete this task?"); // 삭제 확인 응답
+
+    if (answer != 1) {
+        return 0;
+    }
+
+    //뒤의 항목을 한 칸씩 앞으로 이동
+    for (int i = index; i < *count -1; i++) { // 이동할 위치
+        todo[i] = todo[i + 1];
+    }
+
+    (*count)--;
+    printf("Task deleted.\n");
+
+    return 1;
+}
+
 // 할 일 저장 함수
 // todo: 저장할 배열, count 실제 등록 개수
 // 성공하면 1, 실패하면 0 반환
@@ -297,7 +409,7 @@ int loadTasks(struct Task todo[], int *count)
 
     fclose(file);
 
-    for (int i = 0; i < savedCount; i++) { //복원할 항목 위치
+    for (int i = 0; i < savedCount; i++) { // 복원할 항목 위치
         todo[i] = loaded[i];
     }
 
@@ -310,79 +422,129 @@ int loadTasks(struct Task todo[], int *count)
 int main(void)
 {
     struct Task todo[MAX_TASKS] = {0}; // 최대 5개의 할 일 저장 공간
-    int count = 0;                    // 실제 등록 개수
+    int count = 0; // 실제 등록 개수
+    char menu[20]; // 사용자가 선택한 메뉴 번호
 
+    // 시작할 때 저장된 데이터 한 번 불러오기
     if (!loadTasks(todo, &count)) {
         return 1;
     }
 
     sortTasks(todo, count);
-    printTasks(todo, count);
+    
+    // 선택한 기능을 실행한 뒤 다시 메뉴 표시
+    while(1) {
+        printf("\n ==== Step-By-Step ====\n");
+        printf("1. Add task\n");
+        printf("2. View tasks\n");
+        printf("3. Edit task\n");
+        printf("4. Delete task\n");
+        printf("0. Save and exit\n");
+        printf("Select menu: ");
 
-    if (count > 0) {
-        int answer = askYesNo("Add another task?"); // 추가 등록 응답
-
-        if (answer != 1) {
-            return 0;
+        if (!readLine(menu, sizeof(menu), 0)) {
+            break;
         }
-    }
 
-    while (1) {
-        // 저장 공간이 가득 차면 마감 항목 삭제 여부 확인
-        if (count == MAX_TASKS) {
-            int answer = askYesNo( // 삭제 질문에 대한 응답
-                "Storage is full. Delete expired tasks and add a new task?"
-            );
-
-            if (answer != 1) {
-                break;
-            }
-
-            time_t now = time(NULL); // 현재 시각
-
-            if (now == (time_t)-1) {
-                printf("(ERROR) Could not get the current time.\n");
-                break;
-            }
-
-            count = deleteExpired(todo, count, now);
-
+        if(strcmp(menu, "1") == 0) {
+            // 등록 공간이 가득 차면 만료 항목 삭제 여부 확인
             if (count == MAX_TASKS) {
-                printf(
-                    "(ERROR) No expired tasks. "
-                    "Cannot add a new task.\n"
+                int answer = askYesNo( // 삭제 질문에 대한 응답
+                    "Storage is full. Delete expired tasks and add a new task?"
                 );
+
+                if (answer == -1) {
+                    break;
+                }
+
+                if (answer == 0) {
+                    //삭제를 원하지 않으면 메뉴로 돌아감
+                    continue;
+                }
+
+                time_t now = time(NULL); // 만료 판단용 현재 시각
+
+                if (now == (time_t)-1) {
+                    printf("(ERROR) Could not get the current time.\n");
+                    continue;
+                }
+
+                count = deleteExpired(todo, count, now);
+
+                if (count == MAX_TASKS) {
+                    printf("(ERROR) No expired tasks. Cannot add a new task.\n");
+                    continue;
+                }
+
+                // 삭제 결과를 먼저 파일에 반영
+                if(!saveTasks(todo, count)) {
+                    return 1;
+                }
+            }
+
+            struct Task newTask = {0}; // 새 할 일 임시 저장 공간
+
+            printf("\n--- Add Task ---\n");
+            printf("Available slots: %d/%d\n", MAX_TASKS - count, MAX_TASKS);
+
+            if (!inputTask(&newTask)) {
                 break;
             }
-        }
 
-        // 입력을 모두 마친 후 배열에 등록
-        struct Task newTask = {0}; // 새 할 일 임시 저장 공간
+            // 입력이 완료된 할 일만 배열에 등록
+            todo[count] = newTask;
+            count++;
 
-        printf("\n--- Add Task ---\n");
+            sortTasks(todo, count);
 
-        if (!inputTask(&newTask)) {
+            // 새 항목 등록 후 파일 저장
+            if (!saveTasks(todo, count)) {
+                return 1;
+            }
+
+            printTasks(todo, count);
+            //아래에서 반복이 끝나면 다시 메뉴 표시
+
+        } else if (strcmp(menu, "2") == 0) {
+            // 목록 출력 후 메뉴로 돌아감
+            printTasks(todo, count);
+
+        } else if (strcmp(menu, "3") == 0) {
+            if (editTask(todo, count)) {
+                //마감 수정 결과를 반영해 다시 정렬
+                sortTasks(todo, count);
+
+                if(!saveTasks(todo, count)) {
+                    return 1;
+                }
+
+                printTasks(todo, count);
+            }
+
+        } else if (strcmp(menu, "4") == 0) {
+            if (deleteTask(todo, &count)) {
+                if (!saveTasks(todo, count)) {
+                    return 1;
+                }
+
+                printTasks(todo, count);
+            }
+            
+        } else if (strcmp(menu, "0") ==0) {
+            // 반복문 종료 후 파일 저장으로 이동
             break;
-        }
 
-        todo[count] = newTask;
-        count++;
-
-        sortTasks(todo, count);
-        printTasks(todo, count);
-
-        int answer = askYesNo("Add another task?"); // 추가 등록 응답
-
-        if (answer != 1) {
-            break;
+        } else {
+            printf("(ERROR) Please enter 1, 2, 3, 4, or 0.\n");
         }
     }
 
-        if (!saveTasks(todo, count)) {
+    // 메뉴 반복을 마친 뒤 저장하고 프로그램 종료
+    if (!saveTasks(todo, count)) {
         return 1;
     }
 
-    printf("\nRegistration ended.\n");
+    printf("\nProgram ended.\n");
     return 0;
 }
 
