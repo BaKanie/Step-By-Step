@@ -3,14 +3,15 @@
 #include <time.h>
 
 #define MAX_TASKS 5  // 최대 등록 개수
-#define DATA_FILE "todo.dat" // 할 일 저장 파일 이름
+#define DATA_FILE "todo_progress.dat" // 전체 진행률을 포함한 저장 파일
 
 // 할 일 하나의 정보 모음 구조체
 struct Task {
     char title[100];     // 제목
     char deadline[30];   // 마감 문자열
     char steps[3][100];  // 세부 단계 3개 (=step)
-    int complete[3];     // 0: 미완료, 1: 완료 (각 단계의 완료 여부)
+    int complete[3];     // 각 Step의 진행률 (0~100%)
+    int overallProgress; // Step이 모두 비어 있을 때 사용하는 전체 진행률
     time_t due;          // 날짜 비교용 시간 값
 };
 
@@ -86,6 +87,50 @@ int askYesNo(const char question[])
         }
 
         printf("(ERROR) Please enter YES or NO.\n");
+    }
+}
+
+// 진행률 입력 함수
+// progress: 입력한 진행률을 저장할 주소
+// 정상 입력은 1, 입력 실패는 0 반환
+int readProgress(int *progress)
+{
+    char text[20]; // 사용자가 입력한 진행률 문자열
+
+    while (1) {
+        printf("Progress (0-100): ");
+
+        if (!readLine(text, sizeof(text), 0)) {
+            return 0;
+        }
+
+        int length = strlen(text); // 입력한 문자열 길이
+        int value = 0;             // 숫자로 변환한 진행률
+        int valid = 1;             // 숫자만 입력했는지 확인
+
+        // 0~100은 최대 세 자리이므로 긴 숫자는 제외
+        if (length > 3) {
+            printf("(ERROR) Please enter an integer from 0 to 100.\n");
+            continue;
+        }
+
+        for (int i = 0; i < length; i++) { // 검사할 문자 위치
+            if (text[i] < '0' || text[i] > '9') {
+                valid = 0;
+                break;
+            }
+
+            // 숫자 문자를 정수로 바꾸어 차례대로 합치기
+            value = value * 10 + (text[i] - '0');
+        }
+
+        if (!valid || value > 100) {
+            printf("(ERROR) Please enter an integer from 0 to 100.\n");
+            continue;
+        }
+
+        *progress = value;
+        return 1;
     }
 }
 
@@ -197,6 +242,8 @@ int inputTask(struct Task *task)
         task->complete[i] = 0;
     }
 
+    task->overallProgress = 0;
+
     return 1;
 }
 
@@ -247,15 +294,86 @@ void printTasks(const struct Task todo[], int count)
 {
     printf("\n==== Your Tasks (%d/%d) ====\n", count, MAX_TASKS);
 
-    for (int i = 0; i < count; i++) { // i: 출력할 할 일 위치
-        printf("\nTask %d\n", i + 1);
-        printf("Title: %s\n", todo[i].title);
+    for (int i = 0; i < count; i++) { // 출력할 할 일 위치
+        printf("\n%d. %s\n", i + 1, todo[i].title);
         printf("Deadline: %s\n", todo[i].deadline);
 
-        for (int j = 0; j < 3; j++) { // j: 출력할 Step 위치
-            printf("Step %d: %s\n", j + 1, todo[i].steps[j]);
+        // 모든 Step이 비어 있는 항목만 전체 진행률 표시
+        if (todo[i].steps[0][0] == '\0' &&
+            todo[i].steps[1][0] == '\0' &&
+            todo[i].steps[2][0] == '\0') {
+            printf("Overall progress: %d%%\n", todo[i].overallProgress);
+        }
+
+        for (int j = 0; j < 3; j++) { //출력할 Step 위치
+            if (todo[i].steps[j][0] == '\0') {
+                continue;
+            }
+
+            printf("Step %d: %s (%d%%)\n",
+                    j + 1, todo[i].steps[j], todo[i].complete[j]);
         }
     }
+}
+
+// 전체 진행 현황 출력 함수
+// todo: 조회할 배열, count: 등록 개수
+void printProgressSummary(const struct Task todo[], int count)
+{
+    if (count == 0) {
+        printf("\nNo tasks registered.\n");
+        return;
+    }
+
+    double totalProgress = 0.0; // 할 일별 진행률의 합
+    int completedCount = 0;     // 진행률이 100%인 할 일 개수
+    int overdueCount = 0;       // 마감이 지난 미완료 할 일 개수
+    time_t now = time(NULL);    // 마감 여부를 판단할 현재 시각
+
+    if (now == (time_t)-1) {
+        printf("(ERROR) Could not get the current time.\n");
+        return;
+    }
+
+    for (int i = 0; i < count; i++) { // 계산할 할 일 위치
+        int stepCount = 0; // 내용이 있는 Step 개수
+        int stepSum = 0;   // Step 진행률의 합
+
+        for (int j = 0; j < 3; j++) { // 검사할 Step 위치
+            if (todo[i].steps[j][0] != '\0') {
+                stepCount++;
+                stepSum += todo[i].complete[j];
+            }
+        }
+
+        double taskProgress = 0.0; // 현재 할 일의 진행률
+
+        if (stepCount > 0) {
+            // 실수 나눗셈으로 소수점까지 계산
+            taskProgress = (double)stepSum / stepCount;
+        } else {
+            taskProgress = todo[i].overallProgress;
+        }
+
+        totalProgress += taskProgress;
+
+        if (taskProgress == 100.0) {
+            completedCount++;
+        } else if (difftime(todo[i].due, now) <= 0) {
+            overdueCount++;
+        }
+    }
+
+    double averageProgress = totalProgress / count; // 전체 평균 진행률
+    double stars = averageProgress / 20.0;          // 5점 만점 환산
+
+    printf("\n==== Progress Summary ====\n");
+    printf("Based on currently registered tasks.\n");
+    printf("Registered tasks: %d\n", count);
+    printf("Completed tasks: %d\n", completedCount);
+    printf("Overdue unfinished tasks: %d\n", overdueCount);
+    printf("Overall progress: %.2f%%\n", averageProgress);
+    printf("Star score: %.2f / 5\n", stars);
 }
 
 // 항목 선택 함수
@@ -292,6 +410,66 @@ int selectTask(const struct Task todo[], int count)
 
         printf("(ERROR) Invalid task number.\n");
     }
+}
+
+// Step 진행률 점검 함수
+// todo: 진행률을 변경할 배열, count: 등록 개수
+// 변경 완료는 1, 취소 또는 입력 실패는 0 반환
+int reviewSteps(struct Task todo[], int count)
+{
+    int index = selectTask(todo, count); // 점검할 할 일의 배열 위치
+
+    if (index == -1) {
+        return 0;
+    }
+
+    int stepCount = 0; // 내용이 있는 Step 개수
+
+    for (int i = 0; i < 3; i++) { // 검사할 Step 위치
+        if (todo[index].steps[i][0] != '\0') {
+            stepCount++;
+        }
+    }
+
+    struct Task reviewed = todo[index]; // 점검 결과를 임시 보관
+
+    printf("\n--- Step Review ---\n");
+    printf("Title: %s\n", reviewed.title);
+
+    // Step이 없으면 할 일 전체의 진행률을 한 번 입력
+    if (stepCount == 0) {
+        printf("No Steps. Review overall task progress.\n");
+        printf("Current progress: %d%%\n", reviewed.overallProgress);
+
+        if (!readProgress(&reviewed.overallProgress)) {
+            return 0;
+        }
+
+        todo[index] = reviewed;
+
+        printf("Overall progress updated.\n");
+        return 1;
+    }
+
+    for (int i = 0; i < 3; i++) { // 점검할 Step 위치
+        // 비어 있는 Step은 질문하지 않음
+        if (reviewed.steps[i][0] == '\0') {
+            continue;
+        }
+
+        printf("\nStep %d: %s\n", i + 1, reviewed.steps[i]);
+        printf("Current progress: %d%%\n", reviewed.complete[i]);
+
+        if (!readProgress(&reviewed.complete[i])) {
+            return 0;
+        }
+    }
+
+    // 모든 입력을 마친 경우에만 실제 항목에 반영
+    todo[index] = reviewed;
+
+    printf("Step progress updated.\n");
+    return 1;
 }
 
 // 항목 수정 함수
@@ -439,6 +617,8 @@ int main(void)
         printf("2. View tasks\n");
         printf("3. Edit task\n");
         printf("4. Delete task\n");
+        printf("5. Step Review\n");
+        printf("6. Progress Summary\n");
         printf("0. Save and exit\n");
         printf("Select menu: ");
 
@@ -529,13 +709,27 @@ int main(void)
 
                 printTasks(todo, count);
             }
+
+        } else if (strcmp(menu, "5") == 0) {
+            if (reviewSteps(todo, count)) {
+                // 진행률을 변경한 뒤 파일에 저장
+                if (!saveTasks(todo, count)) {
+                    return 1;
+                }
+
+                printTasks(todo, count);
+            }
+
+        } else if (strcmp(menu, "6") == 0) {
+            // 현재 목록의 진행 현황을 계산하고 메뉴로 돌아감
+            printProgressSummary(todo, count);
             
         } else if (strcmp(menu, "0") ==0) {
             // 반복문 종료 후 파일 저장으로 이동
             break;
 
         } else {
-            printf("(ERROR) Please enter 1, 2, 3, 4, or 0.\n");
+            printf("(ERROR) Please enter 1, 2, 3, 4, 5, 6 or 0.\n");
         }
     }
 
